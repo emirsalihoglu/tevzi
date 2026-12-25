@@ -139,3 +139,28 @@ Notebook: `08_m2_models.ipynb`; ortak araçlar `src/tevzi/models/dl.py` (noteboo
 **Sonuç (25.12):** TST 2,3662, PatchTST 2,3802, TCN 2,3955; TST ile PatchTST farkı +%0,59, CI [−0,027, +0,055] → eşit → parametresi az olan **PatchTST `patch8_d32`** (26.084'e karşı 109.316).
 
 **10.8 Alt kümeler ve ek ölçüler.** `all`, `rt_ge_60s`, `hist_none`, `hist_some`, `busy`, `calm`, `pool_V100M32`, `pool_V100_busy`; süre için ayrıca büyük hata payı (|log hata| > 1) ve Spearman ρ. Bunlar seçimde kullanılmaz.
+
+## 11. Aşama 3.7–3.8 füzyon modelleri (25.12.2026, hiçbir füzyon modeli eğitilmeden önce)
+Notebook: `09_fusion_models.ipynb`; modeller `src/tevzi/models/fusion.py`. Pencere 1; hedefler, kayıp, eğitim, seçim skoru ve tohumlar §9.2–9.4 ile aynı. Test kapalı.
+
+**11.1 Encoder çifti.** Dört füzyonda da aynı çift. M2: PatchTST `patch8_d32` (§10.7). M1: §10.7'deki kuralın aynısı (5 tohum ortalama seçim skoru en düşük olan; ilk iki arasındaki fark §4'ü sağlamazsa parametresi az olan). Dürüstlük notu: bu kural yazılırken M1 sonuçları (3.5) biliniyordu; kural M2 için önceden yazılmış olanın aynısıdır. Bilinen ortalamalarla skorlar TabTransformer ~1,054, FT ~1,080, MLP ~1,104; TabTransformer'ın parametresi FT'den az olduğu için iki yoldan da **TabTransformer `tab_d32_l2`** çıkar. İki encoder da d = 32, 2 katman, 8 head. Encoder'lar önceden eğitilmez, her füzyon modeli baştan uçtan uca eğitilir.
+
+**11.2 M1 token'ları.** 4 kategorik token (TabTransformer encoder çıkışı) + 5 sayısal grup token'ı (talepler, iş yapısı, grup tarihçesi, kullanıcı tarihçesi, zaman; her grup kendi doğrusal katmanıyla d = 32'ye) = 9 token. M2 token'ları 11 kanal × 6 yama = 66. PatchTST kanallar arasında ağırlık paylaştığı için ortak dikkate giren M2 token'larına öğrenilen kanal kodu eklenir. Standart sayısal vektör, TabTransformer'daki gibi son MLP'ye (512, 256) de doğrudan girer.
+
+**11.3 Dört füzyon.**
+- **Early:** kodlanmamış M1 token'ları + M2 yama token'ları tek dizi → **ortak** Transformer encoder (d 32, 2 katman) → M1 token'ları + kanal başına ortalama M2 token'ları + sayısal vektör → MLP → 4 çıkış.
+- **Cross-attention (intermediate):** iki encoder ayrı; 9 M1 token'ı sorgu, 66 M2 token'ı anahtar/değer (tek yön: iş, küme durumuna bakar) → artık bağlantı + FFN → MLP → 4 çıkış.
+- **Gated:** hA = M1 temsili, hB = M2 temsili (256 boyut, LayerNorm); g = sigmoid(W[hA; hB] + b), z = g ⊙ hA + (1 − g) ⊙ hB → 4 çıkış. M2 ağırlığı = 1 − ortalama(g).
+- **Late:** ŷ = α·ŷ_M1 + (1 − α)·ŷ_M2; iki tek modalite modelinin (3.5, 3.6) tahminleri. Süre log ölçekte, GPU ve bellek oran ölçeğinde karıştırılır. α her hedef ve tohum için ayrı, {0; 0,05; …; 1} içinden, **yalnız iç ayrımda** (gün 41–45), yalnız gün < 41 ile eğitilmiş modellerin MAE'siyle seçilir (süre dakika); eşitlikte büyük α.
+
+**11.4 Hiperparametre.** Eğitilen üç füzyonda LR 1e-4, weight decay 1e-5. Aranan tek ayar **M2 yolundaki dropout {0,1; 0,3}** (tohum 0); gerekçe: 3.6'da M2 modelleri eğitim dönemini ezberledi. Seçilen ayar 5 tohum. Tek modalite modelleri 4 ayar denemişti; fark füzyonun aleyhinedir, raporda yazılır. Late'te arama α ızgarasıdır.
+
+**11.5 Karşılaştırma ve seçim.** Referans = TabTransformer (aynı M1 encoder'ı, tek fark M2). Her füzyon ona karşı §4 ile: seçim skoru ve üç hedef, `all`. Ana karşılaştırmaya (§7.3) girecek füzyon: 5 tohum ortalama seçim skoru en düşük olan; ilk iki arasındaki fark §4'ü sağlamazsa parametresi az olan (late'te iki modelin toplamı). Late'te α = 1 çıkması "M2 kullanılmıyor" demektir ve öyle raporlanır.
+
+**11.6 H3 (DL tarafı).** Yaklaşım 2 = TabTransformer, Yaklaşım 3 = §11.5'te seçilen füzyon. Süre (`sjf_regret`), GPU ve bellek (MAE) ayrı ayrı: `pool_V100_busy`'de §4 iyileşmesi **ve** göreli kazancın `all`'dakinden büyük olması. Diğer füzyonlar aynı ölçüyle betimleyici olarak verilir. Ayrıca `busy`, `pool_V100M32`, `hist_none` ve büyük hata payı raporlanır (EDA C5).
+
+**11.7 H4 (gate).** Seçilen gated model, 5 tohum, doğrulama. Spearman ρ(M2 ağırlığı, `pool_pressure`): (i) tohumlar arası %95 t-aralığı ve (ii) tohum ortalaması ağırlık için 6 saatlik bloklarla bootstrap (1000 tekrar) %95 GA; H4 ancak ikisi de sıfırın üstündeyse desteklenir. Havuz içi ρ ayrıca verilir (Simpson riski, EDA C3). Gate ağırlığı nedensel açıklama değildir.
+
+**11.8 Beklenti (sonuçlardan önce).** Hiçbir füzyon süre ve bellekte TabTransformer'ı `all`'da ≥ %1 geçmez; olası kazanç GPU oranında; late'te α süre ve bellekte 1'e yakın, GPU'da en düşük.
+
+**11.9 Ablasyonlar (3.9'da çalıştırılacak, tanımları burada sabit).** A2: cross-attention yerine concat (aynı encoder'lar, kanal başına ortalama M2 token'ları). A3: gate yerine sabit 0,5. İkisi de ilgili füzyonun seçilen dropout değeriyle, 5 tohum.

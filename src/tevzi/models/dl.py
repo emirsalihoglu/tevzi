@@ -168,8 +168,9 @@ class Trainer:
                 break
         return model, pd.DataFrame(hist), best_ep
 
-    def run(self, name, make_model, seed, max_epochs=40, **kw):
-        """Validation predictions and metadata of one setting and seed (cached)."""
+    def run(self, name, make_model, seed, max_epochs=40, save_model=False, **kw):
+        """Validation predictions and metadata of one setting and seed (cached).
+        save_model: also keep the refitted weights (read back with ``load_model``)."""
         f = self.out / f"{name}_seed{seed}.npz"
         if f.exists():
             z = np.load(f, allow_pickle=True)
@@ -186,9 +187,31 @@ class Trainer:
                 "infer_s": round(infer_s, 2), "params": sum(p.numel() for p in model.parameters()), **kw,
                 "device": torch.cuda.get_device_name(0) if self.device.type == "cuda" else "cpu"}
         curve.assign(name=name, seed=seed).to_csv(self.out / f"{name}_seed{seed}_curve.csv", index=False)
+        if save_model:
+            torch.save(model.state_dict(), self.out / f"{name}_seed{seed}.pt")
         np.savez(f, meta=json.dumps(meta), **preds)
         print(f"  {name} seed {seed}: best epoch {best_ep}, {meta['params']:,} params, train {train_s:.0f} s", flush=True)
         return preds, meta
+
+    def load_model(self, name, make_model, seed):
+        """Refitted model saved by ``run(..., save_model=True)``."""
+        model = make_model().to(self.device)
+        model.load_state_dict(torch.load(self.out / f"{name}_seed{seed}.pt", map_location=self.device))
+        return model.eval()
+
+    def inner_outputs(self, name, make_model, seed, **kw) -> np.ndarray:
+        """Network outputs on the inner hold-out from a model that has not seen it (cached).
+        Same seed and best epoch as the finished ``run``; used to fit late fusion weights."""
+        f = self.out / f"{name}_seed{seed}_inner.npy"
+        if f.exists():
+            return np.load(f)
+        z = np.load(self.out / f"{name}_seed{seed}.npz", allow_pickle=True)
+        best_ep = max(json.loads(str(z["meta"]))["best_epoch"], 1)
+        model, _, _ = self.run_epochs(make_model, seed, self.fit_rows, best_ep, **kw)
+        out = forward_all(model, self._rows(self.inner)[0]).float().cpu().numpy()
+        np.save(f, out)
+        print(f"  {name} seed {seed}: inner hold-out predictions ready ({best_ep} epochs)", flush=True)
+        return out
 
 
 # ----------------------------------------------------------------------------
