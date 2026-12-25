@@ -51,3 +51,91 @@ Sonuçlar görülmeden yazıldı. Her biri doğrulamada test edilir, testte bir 
 | **H4** | Adaptif birleştirme M2'ye kalabalıkta daha fazla ağırlık veriyor | Doğrulamada M2 gating ağırlığı ile `pool_pressure` arasında Spearman ρ > 0 ve %95 güven aralığı sıfırı içermiyor |
 
 Ek (Aşama 4–5): M2'nin değerinin küme sıkışıklığıyla artıp artmadığı, simülatörde küçültülmüş kümelerle ayrıca test edilecek (ölçüt o aşamada sonuçlardan önce yazılacak).
+
+
+---
+
+## 7. Final eki (21.12.2026) — hiçbir derin öğrenme modeli eğitilmeden ve test açılmadan önce yazıldı
+Neden: ders final rehberi 5 kronolojik değerlendirme ve eşleştirilmiş istatistik istiyor. Bu ek, çeliştiği yerde §1 ve §4'ün yerine geçer.
+
+**7.1 Beş kronolojik pencere (genişleyen eğitim).** Test dönemi (gün 52–69) beş eşit, ardışık pencereye bölünür:
+
+| Pencere | Eğitim | İç doğrulama | Test |
+|---|---|---|---|
+| 1 | 19–45 | 45–52 | 52–55,4 |
+| 2 | 19–48,4 | 48,4–55,4 | 55,4–58,8 |
+| 3 | 19–51,8 | 51,8–58,8 | 58,8–62,2 (patlamanın tamamı) |
+| 4 | 19–55,2 | 55,2–62,2 | 62,2–65,6 |
+| 5 | 19–58,6 | 58,6–65,6 | 65,6–69 |
+
+- İç doğrulama her pencerede testten önceki son 7 gün. Purge her sınırda uygulanır.
+- Ölçekleyici, kategori eşlemesi ve modeller her pencerede yalnız o pencerenin eğitim verisiyle yeniden fit edilir.
+- Mimari, hiperparametre ve hedef yapısı kararları yalnız pencere 1'in iç doğrulamasında (gün 45–52) verilir ve dondurulur. Diğer pencerelerin iç doğrulaması yalnız early stopping ve late füzyon ağırlığı α için kullanılır.
+- Test pencereleri kararlar dondurulduktan sonra bir kez değerlendirilir. Patlama dahil/hariç ayrıca raporlanır.
+
+**7.2 Metrikler.** Süre için saniye biriminde MAE, RMSE, R² eklenir; `sjf_regret` ve log-MAE korunur. Pencere başına değer, ortalama ± SD ve pooled sonuç ayrı verilir. Ana metriğin kesin seçimi 3.4'te, DL sonuçlarından önce yazılacak.
+
+**7.3 İstatistik.** Ana karşılaştırma: iç doğrulamada seçilen füzyon modeli vs iç doğrulamada seçilen en iyi tek modalite. İkinci: gated vs sabit 0,5/0,5. Zaman bloklu eşleştirilmiş bootstrap (2000 tekrar), %95 GA, birden çok testte Holm. Tohumlar arası yayılım yalnız eğitim kararlılığı olarak raporlanır. Blok uzunluğu ve tohum sayısı test açılmadan önce sabitlenecek.
+
+---
+
+## 8. Aşama 3.4 karar ölçütleri (21.12.2026, sonuçlardan önce)
+Araç: GBM, 3.3'te seçilen `best_params`; eğitim gün 19–45, karar yalnız doğrulama (45–52). Özellikler: süre "1", kullanım "1-nouser". Notebook: `06_target_structure.ipynb`.
+
+**8.1 Final ana metriği:** çalışma süresinde **MAE, dakika**. Yanında RMSE, R², log-MAE ve `sjf_regret`. Gerekçe: rehber orijinal birimde MAE öneriyor; log ölçekte L1 kayıp medyanı hedeflediği için bu metrikle uyumlu. H2 ve H3 kayıtlı oldukları metrikle (`sjf_regret`) test edilmeye devam eder; 3.3 kararları değişmez. GPU ve bellek oranı ikincil hedeflerdir (MAE + az tahmin oranı).
+
+**8.2 Adım 1 — kayıp ve ölçek.** Adaylar (referans = 3.3'teki L2):
+- Süre: `log_l2` (referans), `log_l1`.
+- GPU oranı: `ratio_l2` (referans), `ratio_l1`, `log_l2`, `log_l1` (log1p oran), `hurdle` (P(>0) < 0,5 ise 0, değilse pozitiflerde log1p + L1 tahmini).
+- Bellek oranı: `ratio_l2` (referans), `ratio_l1`, `log_l2`, `log_l1`, `gb_l2`, `gb_l1` (log1p mutlak GB; tarihçe oranı × talep GB özelliği eklenir; tahmin orana çevrilir). Hepsi oran ölçeğinde MAE ile kıyaslanır, GB MAE'si de raporlanır.
+
+Kural: tohum 0 ile eleme; referans + en iyi 2 aday 5 tohuma tamamlanır. En düşük ortalama MAE'li aday, referansa karşı §4 kuralını (eşleştirilmiş CI sıfırı içermez **ve** ≥ %1) sağlarsa seçilir; sağlamazsa referans kalır. İki finalist de referansı geçer ve aralarındaki fark §4 kuralını sağlamazsa: kullanımda az tahmin oranı düşük olan, sürede MAE'si düşük olan. Süre için ek koşul: `sjf_regret` referanstan %1'den fazla kötü olamaz.
+
+**8.3 Adım 2 — etiket ve özellik (adım 1'in kazananı üzerinde, her biri tek değişiklik).**
+- 60 sn altı işlerin kullanım etiketlerini eğitimde maskeleme: ≥ 60 sn doğrulama işlerinde §4 kuralıyla iyileşme **ve** tüm işlerde kötüleşme ≤ %2 ise kabul; aksi halde etiketler kalır. Her durumda `rt_ge_60s` alt kümesi raporlanır.
+- `is_default_mem` (varsayılan bellek talebi göstergesi): bellekte §4 kuralıyla iyileşme varsa eklenir.
+- **Tarihçeden sapma hedefi (`resid`; adım 1 sonuçları görüldükten sonra, adım 2 sonuçlarından önce eklendi, 21.12):** süre ve bellekte model, hedefin kendisi yerine log ölçekte (hedef − tarihçe tahmini) farkını öğrenir; tahminde tarihçe geri eklenir. Tarihçe tahmini: grup → kullanıcı → eğitim medyanı. Gerekçe: adım 1'de tarihçeli işlerde basit tarihçe GBM'i geçti. Ölçüt: tüm işlerde §4 kuralı; süre için `sjf_regret` referanstan %1'den fazla kötü olamaz.
+- Aynı hedefte birden çok değişiklik kabul edilirse birleşimi de 5 tohumla eğitilir; ortalama MAE'si en iyi tek değişiklikten kötü değilse (sürede `sjf_regret` koşuluyla) birleşim, aksi halde en iyi tek değişiklik seçilir.
+- Uç etiketler silinmez. (Sonuç, 21.12: adım 2'nin hiçbir değişikliği kabul edilmedi; hedef yapısı dondu: süre log1p + L2, GPU hurdle, bellek log1p GB + L2.) Tarihçe özelliklerindeki uç değer dönüşümü ağaç modellerini etkilemediği için 3.5'te (DL ölçekleme) ele alınır.
+
+## 9. Aşama 3.5–3.6 tek modalite DL modelleri: ortak kurallar (22.12.2026, hiçbir DL modeli eğitilmeden önce)
+Notebook: `07_m1_models.ipynb` (M1), sonra M2 için ayrı notebook. Veri: pencere 1 (eğitim 19–45, iç ayrım gün ≥ 41, doğrulama 45–52).
+
+**9.1 Girdi (M1).** 42 sayısal M1 sütunu + `grp_mem_gb`, `usr_mem_gb` (tarihçe oranı × talep GB; GBM bellek modeliyle aynı bilgi) → `NumericScaler` (3.2 kuralı) → standart değerler **[−6, 6] aralığına kırpılır** (yeni adım; EDA B12/A2: `usr_gpu_mean` z 23). Dört kategorik özellik (`user` dahil) embedding ile; boyut min(16, (düzey + 1) // 2).
+
+**9.2 Tek ağ, üç hedef (multi-task).** Ortak gövde + 4 çıkış: süre (log1p, L2), GPU sıfır mı (BCE), pozitif GPU miktarı (log1p, L1), bellek (log1p GB, L2). Kullanım etiketi olmayan işler kullanım kayıplarına girmez. Her kayıp, eğitimdeki sabit tahminin kaybına bölünür; ağırlıklar süre 1, bellek 1, GPU'nun iki parçası 0,5'er. Tahmin 3.4'teki gibi geri çevrilir (GPU: P(>0) < 0,5 ise 0). Gerekçe: rehber modalite başına model sayar; ortak girdi argümanı (EDA A5). Tek görevli ağlarla kıyas 3.9'da isteğe bağlı.
+
+**9.3 Eğitim.** AdamW, LR 1e-3, weight decay 1e-5, batch 1024, en çok 40 epoch. Early stopping iç ayrımda (gün ≥ 41) toplam normalize kayıpla, sabır 4; ardından tüm eğitim verisiyle aynı tohum ve en iyi epoch sayısıyla yeniden eğitim (GBM'deki gibi). Kayıp eğrileri, parametre sayısı, eğitim ve çıkarım süresi, donanım kaydedilir.
+
+**9.4 Hiperparametre ve seçim.** Model başına 4 ayar (MLP: genişlik {256, 512} × derinlik {2, 3}, dropout 0,1), tohum 0. Seçim skoru: doğrulama `all` alt kümesinde üç hedefin MAE'sinin GBM'in 5 tohum ortalama MAE'sine oranının ortalaması (süre dakika, GPU oran, bellek oran); küçük olan seçilir. Seçilen ayar 5 tohuma tamamlanır. GBM ve basit tarihçeye karşı eşleştirilmiş fark (§4) **raporlanır**; bu bir kabul/ret kararı değil, karşılaştırma satırıdır.
+
+**9.5 FT-Transformer (23.12; MLP sonucu görüldükten sonra, FT sonuçlarından önce).** Her sayısal özellik ve her kategorik özellik bir token (d boyutlu) + CLS token; pre-norm Transformer encoder (8 head, FFN 2d, GELU, dropout 0,1); CLS çıkışı → LayerNorm → ReLU → 4 çıkış. Ayarlar: d {64, 128} × katman {2, 3}. **LR 1e-4** (Gorishniy ve ark. 2021 varsayılanı; Transformer'lar 1e-3'te kararsız olabilir), weight decay 1e-5; diğer her şey §9.2–9.4. MLP'nin ayarları ve sonucu değişmez; MLP'nin erken durması (en iyi epoch 3–10) gözlem olarak raporlanır, MLP için ek arama yapılmaz.
+
+**9.6 İkinci tabular Transformer: TabTransformer (23.12; FT sonuçlarından sonra, TabTransformer sonuçlarından önce).** SAINT yerine TabTransformer (Huang ve ark. 2020; rehber 3.1 alternatif olarak anıyor). Gerekçe: SAINT'in satırlar arası dikkati bir işin tahminini aynı batch'teki diğer işlere bağlar; doğrulama/test batch'inde aynı pencerenin **sonraki** işleri de bulunacağından zamansal sızıntı riski ve batch'e bağlı tahmin oluşur. Ayrıca FT L4'te koşu başına ~8–25 dk sürdü. Mimari: 4 kategorik özellik token'ı → pre-norm Transformer encoder (8 head, FFN 2d, GELU, dropout 0,1) → bağlamsal token'lar düzleştirilir + LayerNorm'lu sayısal özellikler → MLP (512, 256; ReLU, dropout 0,1) → 4 çıkış. Ayarlar: d {32, 64} × katman {2, 4}. LR 1e-4; diğer her şey §9.2–9.4.
+
+## 10. Aşama 3.6 yalnız M2 modelleri (25.12.2026, hiçbir M2 modeli eğitilmeden ve aşağıdaki kuyruk kontrolü çalıştırılmadan önce)
+Notebook: `08_m2_models.ipynb`; ortak araçlar `src/tevzi/models/dl.py` (notebook 07'deki eğitim döngüsünün aynısı). Pencere 1; hedefler, kayıp, eğitim, seçim skoru ve tohumlar §9.2–9.4 ile aynı. "Sonuç" satırları sonradan eklendi.
+
+**10.1 Girdi.** Yalnız M2 tensörü (25 adım × 11 kanal). Havuz adı, saat ve talep gibi M1 bilgileri girdiye eklenmez (havuz kanalları işin kendi havuzundan geldiği için havuz bilgisi dolaylı olarak vardır).
+
+**10.2 Kanal ölçekleme (EDA D1).** Yalnız eğitim satırlarında fit: kanalın çarpıklığı > 2 ise x → log1p(x / s), s = eğitimdeki pozitif değerlerin medyanı; sonra kanal başına standardizasyon; sonra [−6, 6] kırpma. Düz log1p yetmiyordu, çünkü `pool_pressure` medyanı 0,03 ve log1p bu bölgede neredeyse doğrusal.
+
+**10.3 Baskı kanallarının kuyruğu (EDA D6).** Aday: `pressure` ve `pool_pressure` payında, gönderilme ve başlama zamanı bilinen **tüm** işler (durumdan bağımsız), yalnız Terminated değil. Gerekçe: bir işin ileride başarısız olacağı kuyruktayken bilinmez; yalnız Terminated işleri saymak hem yükü eksik gösterir hem gelecekteki bilgiyle seçim yapar. Doluluk kanalları değişmez (Failed bitişleri kayıtsız).
+Ölçüt, tahmin hedefleri kullanılmadan, yalnız eğitim döneminde: havuz içi Spearman(`pool_pressure`, bekleme). Aday kabul edilir ancak (i) V100 ve V100M32 ortalaması artarsa **ve** (ii) beş havuzun hiçbirinde 0,02'den fazla düşmezse. Aksi halde eski tanım kalır.
+`busy` / `calm` alt kümeleri ve 0,0665 eşiği **eski** `pool_pressure` ile kalır (kayıtlı tanım). Kabul edilirse simülatörde (Aşama 4) bu kuyruğun nasıl üretileceği ayrıca çözülür; 3.3'teki 1b yeniden eğitilmez.
+**Sonuç (25.12): RET, eski tanım kaldı.** ρ değişimi: V100 −0,033 (0,372 → 0,340), V100M32 +0,030 (0,380 → 0,410), ALL +0,003, P100 −0,008, T4 −0,008; V100/V100M32 ortalaması −0,0016. İki koşul da sağlanmadı.
+
+**10.4 Modeller (her biri 4 ayar, tohum 0; seçilen 5 tohum).**
+- **TCN** (Transformer dışı; Bai ve ark. 2018): nedensel, genişleyen evrişim blokları, çekirdek 3, dropout 0,1; son adımın çıktısı → 4 çıkış. Kanal {32, 64} × seviye {3, 4} (alıcı alan 29 / 61 adım ≥ 25). LR 1e-3.
+- **PatchTST** (Nie ve ark. 2023): kanal bağımsız, yama uzunluğu {4, 8} (adım = yarısı) × d {32, 64}, 2 katman, 8 head. LR 1e-4. Özgün modeldeki örnek başına normalizasyon (RevIN) **kullanılmaz**: serinin seviyesini siler, bizde ise bilgi seviyededir (küme ne kadar dolu).
+- **Time Series Transformer** (Zerveas ve ark. 2021): her adım bir token, öğrenilen konum kodu, d {32, 64} × katman {2, 3}, 8 head; tüm token çıktıları düzleştirilir → 4 çıkış. LR 1e-4.
+- bf16 autocast ve büyük batch kullanılmaz (diziler kısa; 3.5 ile aynı koşullar).
+
+**10.5 Referanslar.** GBM (M1) ve tarihçeye ek olarak: `constant` = ağın hiç bilgi olmadan vereceği sabit (kayıpla uyumlu); `pool_constant` = aynısı, havuz başına. M2'nin bilgi taşıdığı ancak `constant`'a karşı §4 kuralıyla, **küme durumu** bilgisi taşıdığı ancak `pool_constant`'a karşı §4 kuralıyla söylenir. Beklenti (sonuçlardan önce): yalnız M2 modelleri GBM'in açık ara gerisinde, `pool_constant`'a yakın (EDA C5).
+
+**10.6 N = 0 ablasyonu.** Yalnız gönderilme anı görüntüsüyle (11 kanal) MLP (genişlik 256, derinlik 2, LR 1e-3; ayar aranmaz), 5 tohum. Seçilen en iyi M2 modeline karşı §4: pencere ek bilgi taşıyor mu.
+
+**10.7 Füzyona girecek M2 encoder'ı.** 5 tohum ortalama seçim skoru en düşük olan. En iyi iki model arasındaki fark §4 kuralını sağlamazsa parametre sayısı az olan.
+**Sonuç (25.12):** TST 2,3662, PatchTST 2,3802, TCN 2,3955; TST ile PatchTST farkı +%0,59, CI [−0,027, +0,055] → eşit → parametresi az olan **PatchTST `patch8_d32`** (26.084'e karşı 109.316).
+
+**10.8 Alt kümeler ve ek ölçüler.** `all`, `rt_ge_60s`, `hist_none`, `hist_some`, `busy`, `calm`, `pool_V100M32`, `pool_V100_busy`; süre için ayrıca büyük hata payı (|log hata| > 1) ve Spearman ρ. Bunlar seçimde kullanılmaz.
