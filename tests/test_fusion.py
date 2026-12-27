@@ -8,7 +8,7 @@ torch = pytest.importorskip("torch")
 from tevzi.features.m1 import CATEGORICAL, FEATURE_GROUPS
 from tevzi.models import dl
 from tevzi.models.fusion import (ConcatFusion, CrossAttentionFusion, EarlyFusion, GatedFusion, blend,
-                                 late_alpha, numeric_groups)
+                                 late_alpha, numeric_groups, shuffled_rows)
 
 COLS = [c for g in FEATURE_GROUPS.values() for c in g if c not in CATEGORICAL]
 COLS += ["grp_mem_gb", "usr_mem_gb", "grp_rt_mean_isna", "usr_rt_std_isna"]
@@ -81,3 +81,12 @@ def test_saved_model_and_inner_outputs(tmp_path):
     out = dl.forward_all(t.load_model("gated", MODELS["gated"], 0), t._rows(va)[0]).numpy()
     assert np.allclose(out[:, 0], preds["log_run_time"], atol=1e-5)
     assert t.inner_outputs("gated", MODELS["gated"], 0, lr=1e-3, batch=128).shape == (100, 4)
+
+
+def test_shuffled_rows_stay_inside_their_group():
+    groups = np.random.default_rng(0).choice(["train|T4", "train|V100", "val|V100"], 600)
+    order = shuffled_rows(groups, 0)
+    assert sorted(order) == list(range(600))
+    assert (groups[order] == groups).all()
+    assert (order == np.arange(600)).mean() < 0.05
+    assert (order == shuffled_rows(groups, 0)).all() and (order != shuffled_rows(groups, 1)).any()

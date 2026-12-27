@@ -6,7 +6,8 @@ Written before any model results are seen. Contents:
   submission windows, and the scheduling-aware proxy ``sjf_regret``;
 * usage metrics: MAE, under-prediction rate and size, zero / positive split;
 * evaluation subsets (pool, group history, long jobs, burst, busy, coverage);
-* paired multi-seed comparison of two models.
+* paired multi-seed comparison of two models;
+* paired time-block bootstrap over jobs (final appendix, protocol 7.3 and 12).
 
 Model selection rule (decision g, 12.11.2026): run-time models are selected
 on ``sjf_regret`` (lower is better) on the validation period; usage models on
@@ -258,3 +259,38 @@ def paired_comparison(metric_a, metric_b, lower_is_better: bool = True,
         'ci_high': mean + half,
         'b_better': bool(mean - half > 0 and rel_gain >= min_rel_gain),
     }
+
+
+def block_bootstrap_gain(err_a, err_b, submit, strata=None, block: float = 12 * HOUR,
+                         n_boot: int = 2000, alpha: float = 0.05, seed: int = 0) -> dict:
+    """Paired bootstrap over time blocks: does model B have a lower mean error than A?
+
+    ``err_a`` / ``err_b``: per-job errors on the same jobs (absolute error, mean
+    over seeds). Jobs of one submission block are drawn together because their
+    errors are not independent. ``strata`` (e.g. the test window) keeps the
+    number of blocks per stratum fixed. ``improvement`` > 0 means B is better.
+    ``p_value`` is two-sided. It says nothing about training randomness.
+    """
+    a, b, t = _as_float(err_a), _as_float(err_b), _as_float(submit)
+    if not (a.shape == b.shape == t.shape and a.ndim == 1 and len(a)):
+        raise ValueError('need equal-length, non-empty 1-D arrays')
+    if not (np.isfinite(a).all() and np.isfinite(b).all()):
+        raise ValueError('errors must be finite: drop jobs without a label first')
+    strata = np.zeros(len(a), dtype=int) if strata is None else np.asarray(strata)
+    rng = np.random.default_rng(seed)
+    total, count, n_blocks = np.zeros(n_boot), np.zeros(n_boot), 0
+    for g in np.unique(strata):
+        m = strata == g
+        _, k = np.unique(np.floor((t[m] - t[m].min()) / block), return_inverse=True)
+        diff, size = np.bincount(k, weights=(a - b)[m]), np.bincount(k)
+        draws = rng.multinomial(len(size), np.full(len(size), 1 / len(size)), size=n_boot)
+        total += draws @ diff
+        count += draws @ size
+        n_blocks += len(size)
+    boot, mean = total / count, float((a - b).mean())
+    lo, hi = np.quantile(boot, [alpha / 2, 1 - alpha / 2])
+    tail = min((boot <= 0).sum(), (boot >= 0).sum())
+    return {'n_jobs': len(a), 'n_blocks': n_blocks, 'mean_a': float(a.mean()), 'mean_b': float(b.mean()),
+            'improvement': mean, 'rel_gain': mean / float(a.mean()) if a.mean() != 0 else np.nan,
+            'ci_low': float(lo), 'ci_high': float(hi),
+            'p_value': float(min(1.0, 2 * (tail + 1) / (n_boot + 1)))}

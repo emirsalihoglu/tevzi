@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 
 from tevzi.evaluation.metrics import (
-    HOUR, SubsetThresholds, kendall_within_windows, make_subsets,
+    HOUR, SubsetThresholds, block_bootstrap_gain, kendall_within_windows, make_subsets,
     paired_comparison, runtime_report, sjf_regret, usage_metrics,
 )
 
@@ -99,3 +99,23 @@ def test_subsets_and_report_run():
     rep = runtime_report(y, y + rng.normal(0, 0.5, len(y)), submit, subs)
     assert rep.loc['all', 'n'] == len(frame)
     assert 1.0 <= rep.loc['all', 'sjf_regret'] < rep.loc['all', 'sjf_fifo']
+
+
+def test_block_bootstrap_finds_a_real_gain_and_no_false_one():
+    rng = np.random.default_rng(0)
+    t, a = np.sort(rng.uniform(0, 240 * HOUR, 4000)), rng.exponential(10, 4000)
+    r = block_bootstrap_gain(a, 0.8 * a, t, strata=t > 120 * HOUR)
+    assert r['n_blocks'] == 20 and r['ci_low'] > 0 and r['p_value'] < 0.01
+    assert r['rel_gain'] == pytest.approx(0.2)
+    same = block_bootstrap_gain(a, a, t)
+    assert same['ci_low'] == same['ci_high'] == 0 and same['p_value'] == 1
+    with pytest.raises(ValueError):
+        block_bootstrap_gain(a, np.where(a > 30, np.nan, a), t)
+
+
+def test_block_bootstrap_is_wider_when_errors_share_a_block():
+    rng = np.random.default_rng(1)
+    t = np.sort(rng.uniform(0, 480 * HOUR, 4000))
+    shock = rng.normal(0, 1, 40)[(t // (12 * HOUR)).astype(int)]
+    width = lambda d, block: np.subtract(*[block_bootstrap_gain(d, 0 * d, t, block=block)[k] for k in ('ci_high', 'ci_low')])
+    assert width(5 + shock, 12 * HOUR) > 3 * width(5 + shock, 60)

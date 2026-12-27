@@ -10,7 +10,8 @@ are (xn, xc, xm) = scaled numerics, category codes, scaled M2 tensor.
 * ``GatedFusion``           z = g * h1 + (1 - g) * h2, g = sigmoid(W [h1; h2] + b)
 * ``late_alpha`` / ``blend``  late fusion: y = alpha * y1 + (1 - alpha) * y2
 
-Ablations (Stage 3.9): ``ConcatFusion`` (A2), ``GatedFusion(fixed_gate=0.5)`` (A3).
+Ablations (Stage 3.9): ``ConcatFusion`` (A2), ``GatedFusion(fixed_gate=0.5)`` (A3);
+``shuffled_rows`` gives the control whose M2 tensor belongs to another job.
 """
 
 from __future__ import annotations
@@ -214,3 +215,19 @@ def late_alpha(target: str, y, p1, p2, alphas=ALPHAS) -> tuple[float, np.ndarray
     mae = np.array([np.abs(back(blend(p1, p2, a)[ok]) - back(y[ok])).mean() for a in alphas])
     ties = np.flatnonzero(mae <= mae.min() * (1 + 1e-9))
     return float(alphas[ties[-1]]), mae
+
+
+# ----------------------------------------------------------------------------
+# Control of Stage 3.9 (protocol 12.2): same architecture, M2 of another job
+# ----------------------------------------------------------------------------
+
+def shuffled_rows(groups, seed: int) -> np.ndarray:
+    """Row order that permutes rows only inside each group (group = data part x pool).
+    ``X[shuffled_rows(groups, seed)]`` keeps the M2 distribution of every pool and
+    part but breaks the link between a job and the cluster state it was submitted into."""
+    groups, rng = np.asarray(groups), np.random.default_rng(seed)
+    order = np.arange(len(groups))
+    for g in np.unique(groups):
+        i = np.flatnonzero(groups == g)
+        order[i] = rng.permutation(i)
+    return order

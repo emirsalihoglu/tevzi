@@ -169,3 +169,34 @@ Notebook: `09_fusion_models.ipynb`; modeller `src/tevzi/models/fusion.py`. Pence
 **11.8 Beklenti (sonuçlardan önce).** Hiçbir füzyon süre ve bellekte TabTransformer'ı `all`'da ≥ %1 geçmez; olası kazanç GPU oranında; late'te α süre ve bellekte 1'e yakın, GPU'da en düşük.
 
 **11.9 Ablasyonlar (3.9'da çalıştırılacak, tanımları burada sabit).** A2: cross-attention yerine concat (aynı encoder'lar, kanal başına ortalama M2 token'ları). A3: gate yerine sabit 0,5. İkisi de ilgili füzyonun seçilen dropout değeriyle, 5 tohum.
+
+## 12. Aşama 3.9 ablasyonlar, M2 kontrolü ve test planı (27.12.2026, aşağıdaki hiçbir model eğitilmeden ve test açılmadan önce)
+Notebook: `10_ablations.ipynb` (yalnız pencere 1, doğrulama; test kapalı). Yeni kod: `fusion.shuffled_rows`, `metrics.block_bootstrap_gain`. Hedefler, kayıp, eğitim, seçim skoru ve 5 tohum §9.2–9.4 ile aynı. Yeni ayar aranmaz.
+
+**12.1 Ablasyonlar.** A1: yalnız M1 (TabTransformer), yalnız M2 (PatchTST) ve cross-attention; hazır tahminlerden, yeni eğitim yok. A2: `concat_drop10` vs `cross_drop10`. A3: `fixed_drop30` (kapı sabit 0,5) vs `gated_drop30`. Tanımlar §11.9. Karar §4 kuralıyla; seçim skoru ve üç hedef ayrı verilir.
+
+**12.2 M2 kontrolü (`gatedshuf_drop30`).** Neden: 3.7'de gated, kalabalık V100'de süre MAE'sini 80,46 → 65,26 dk indirdi. Bu, sonuç görüldükten sonra fark edildi ve bilgisiz sabit tahmin de orada 74,15 dk veriyor; kazanç M2 bilgisinden değil mimariden gelebilir. Kontrol: aynı gated model, aynı ayar, ama her işe **aynı havuzdan ve aynı veri parçasından** (eğitimin ilk kısmı / iç ayrım / doğrulama) rastgele başka bir işin M2 tensörü verilir. Karıştırma tohum başına ayrıdır; model bu veriyle baştan eğitilir ve değerlendirilir. Havuz kimliği ve M2'nin havuz içi dağılımı korunur, yalnız "bu iş gönderildiğinde küme nasıldı" bilgisi yok olur. Sınır: M2'nin dolaylı taşıdığı zaman bilgisi de (saat, dönem) silinir.
+
+**12.3 V100 kazancının kaynağı: karar kuralı.** Ölçü: `pool_V100_busy`, süre MAE (dakika), §4.
+- Bilgi: gated, karıştırılmış kontrolden iyi mi.
+- Mimari: karıştırılmış kontrol, TabTransformer'dan iyi mi.
+- Yalnız ilki → "M2 bilgisi"; yalnız ikincisi → "mimari"; ikisi → "ikisi birlikte"; hiçbiri → "karar verilemedi". Kontrolün toplam kazancın yüzde kaçına ulaştığı da yazılır.
+Bu hüküm doğrulama verisi içindir ve kazanç zaten bu veride keşfedildiği için kanıt sayılmaz; kanıt §12.5'teki H5'tir. Süre MAE'sinde 12 saatlik blok bootstrap aralığı da raporlanır ama hükme girmez (doğrulamada yalnız ~14 blok var).
+
+**12.4 Alt kümeler (betimleyici, seçimde kullanılmaz).** §10.8'dekilere ek: `rt_lt_60s`, `gpu_le_0.1`, `hist_one` (grup tarihçesi 1 iş), `top10_users` (eğitim döneminin en çok iş gönderen 10 kullanıcısı), `busy_ALL`; ayrıca büyük hata payı (|log hata| > 1). Çok sayıda hücre olduğu için tek tek yıldızlardan iddia çıkarılmaz.
+
+**12.5 Test pencereleri için kayıtlı hipotez.**
+
+| # | Hipotez | Başarı ölçütü |
+|---|---|---|
+| **H5** | Gated füzyon, kalabalık V100 / V100M32 havuzlarında süre tahminini **küme durumu bilgisi sayesinde** iyileştirir | Beş test penceresi birleştirilmiş `pool_V100_busy`, süre MAE (dakika): gated hem TabTransformer'dan **hem** karıştırılmış kontrolden iyi; iki karşılaştırmada da blok bootstrap %95 GA sıfırın üstünde ve göreli kazanç ≥ %1 |
+
+H5, notebook 10'un hükmü ne çıkarsa çıksın test edilir ve raporlanır. `constant` ve GBM aynı alt kümede yanına yazılır. `busy` eşiği 0,0665 olarak kalır.
+
+**12.6 Test istatistiği (§7.3'ün boş bıraktıkları).**
+- İş başına mutlak hata önce tohumlar üzerinden ortalanır; sonra eşleştirilmiş fark zaman bloklarıyla yeniden örneklenir: **blok 12 saat**, pencere içinde, 2000 tekrar, %95 GA. Gerekçe: havuz baskısının otokorelasyonu 6 saatte 0,52, 12 saatte 0,35; 24 saatlik blok pencere başına yalnız 3–4 blok bırakır. 6 ve 24 saatlik bloklar duyarlılık olarak verilir.
+- Doğrulayıcı test ailesi üç testtir, Holm ile düzeltilir: (1) cross-attention vs TabTransformer, tüm işler; (2) gated vs sabit 0,5, tüm işler; (3) H5 (p = iki karşılaştırmanın büyük p'si). (1) ve (2) süre MAE (dakika) ile. Diğer her karşılaştırma betimleyicidir.
+- §7.1'deki her pencerede epoch sayısı iç doğrulamada seçilir, sonra model eğitim + iç doğrulama verisiyle aynı tohum ve epoch sayısıyla yeniden eğitilir (§9.3'teki gibi). Ölçekleyici ve kategori eşlemesi, seçimde pencerenin eğitim verisiyle, yeniden eğitimde eğitim + iç doğrulamayla fit edilir.
+- **Açık:** pencere başına tohum sayısı (maliyet); test açılmadan önce buraya yazılacak.
+
+**12.7 Beklenti (sonuçlardan önce).** A2 ve A3'te anlamlı fark çıkmaz (gate ağırlığı işler arasında neredeyse sabit, SD 0,011). V100 kazancının en az yarısı karıştırılmış kontrolde de görülür, yani mimari payı büyüktür (EDA C5: M2'nin süreyle ilişkisi zayıf).
