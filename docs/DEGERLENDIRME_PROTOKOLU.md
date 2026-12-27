@@ -156,10 +156,15 @@ Notebook: `09_fusion_models.ipynb`; modeller `src/tevzi/models/fusion.py`. Pence
 **11.4 Hiperparametre.** Eğitilen üç füzyonda LR 1e-4, weight decay 1e-5. Aranan tek ayar **M2 yolundaki dropout {0,1; 0,3}** (tohum 0); gerekçe: 3.6'da M2 modelleri eğitim dönemini ezberledi. Seçilen ayar 5 tohum. Tek modalite modelleri 4 ayar denemişti; fark füzyonun aleyhinedir, raporda yazılır. Late'te arama α ızgarasıdır.
 
 **11.5 Karşılaştırma ve seçim.** Referans = TabTransformer (aynı M1 encoder'ı, tek fark M2). Her füzyon ona karşı §4 ile: seçim skoru ve üç hedef, `all`. Ana karşılaştırmaya (§7.3) girecek füzyon: 5 tohum ortalama seçim skoru en düşük olan; ilk iki arasındaki fark §4'ü sağlamazsa parametresi az olan (late'te iki modelin toplamı). Late'te α = 1 çıkması "M2 kullanılmıyor" demektir ve öyle raporlanır.
+**Ek (25.12, late sonucu görüldükten sonra; gated, cross-attention ve early sonuçları görülmeden önce):** α bütün hedef ve tohumlarda 1 ise late, TabTransformer'ın kendisidir. O durumda dört füzyon tablosunda raporlanır, ama ana karşılaştırmanın (§7.3) ve H3'ün füzyon adayı olamaz; aday kalan üç füzyondan aynı kuralla seçilir. Gerekçe: aksi halde "füzyon vs tek modalite" karşılaştırması bir modeli kendisiyle kıyaslar. Bu ek füzyonun lehine değildir: seçilen aday TabTransformer'dan kötüyse öyle raporlanır.
+**Late sonucu (25.12):** α = 1,0 (3 hedef × 5 tohum, 15'te 15) → late = TabTransformer, kazanç %0. M1 encoder kuralı gerçek sayılarla: TabTransformer 1,0535, FT 1,0802, MLP 1,1041; TabTransformer vs FT +%2,47, CI [+0,0032, +0,0501].
+**Sonuç (27.12):** TabTransformer'a karşı kazanç: cross-attention +%0,13 (anlamsız), late %0, gated −%0,07 (anlamsız), early −%2,83 (anlamlı kötü). İlk iki (cross, gated) farkı anlamsız → parametresi az olan **cross-attention `cross_drop10`** ana karşılaştırmaya girer.
 
 **11.6 H3 (DL tarafı).** Yaklaşım 2 = TabTransformer, Yaklaşım 3 = §11.5'te seçilen füzyon. Süre (`sjf_regret`), GPU ve bellek (MAE) ayrı ayrı: `pool_V100_busy`'de §4 iyileşmesi **ve** göreli kazancın `all`'dakinden büyük olması. Diğer füzyonlar aynı ölçüyle betimleyici olarak verilir. Ayrıca `busy`, `pool_V100M32`, `hist_none` ve büyük hata payı raporlanır (EDA C5).
+**Sonuç (27.12): H3 (DL) desteklenmedi** (doğrulama, üç hedefin hiçbirinde).
 
 **11.7 H4 (gate).** Seçilen gated model, 5 tohum, doğrulama. Spearman ρ(M2 ağırlığı, `pool_pressure`): (i) tohumlar arası %95 t-aralığı ve (ii) tohum ortalaması ağırlık için 6 saatlik bloklarla bootstrap (1000 tekrar) %95 GA; H4 ancak ikisi de sıfırın üstündeyse desteklenir. Havuz içi ρ ayrıca verilir (Simpson riski, EDA C3). Gate ağırlığı nedensel açıklama değildir.
+**Sonuç (27.12): H4 desteklendi, etki çok küçük.** Tohumlar arası ρ +0,107, CI [+0,051, +0,163]; blok bootstrap +0,118, CI [+0,064, +0,162]; beş havuzun hepsinde havuz içi ρ pozitif. Ortalama M2 ağırlığı kalabalıkta 0,4391, sakinde 0,4370.
 
 **11.8 Beklenti (sonuçlardan önce).** Hiçbir füzyon süre ve bellekte TabTransformer'ı `all`'da ≥ %1 geçmez; olası kazanç GPU oranında; late'te α süre ve bellekte 1'e yakın, GPU'da en düşük.
 
