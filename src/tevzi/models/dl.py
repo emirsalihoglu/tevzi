@@ -158,9 +158,11 @@ class Trainer:
                 total += loss.item() * len(b)
             row = {"epoch": ep, "train_loss": total / len(y)}
             if mon is not None:
-                row["inner_loss"] = multitask_loss(forward_all(model, mon[0]), mon[1], self.norm).item()
+                mon_out = forward_all(model, mon[0])
+                row["inner_loss"] = multitask_loss(mon_out, mon[1], self.norm).item()
                 if row["inner_loss"] < best - 1e-4:
                     best, best_ep, wait = row["inner_loss"], ep, 0
+                    self.best_monitor_out = mon_out      # hold-out outputs at the best epoch
                 else:
                     wait += 1
             hist.append(row)

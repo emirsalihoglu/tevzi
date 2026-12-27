@@ -202,3 +202,12 @@ H5, notebook 10'un hükmü ne çıkarsa çıksın test edilir ve raporlanır. `c
 
 **12.7 Beklenti (sonuçlardan önce).** A2 ve A3'te anlamlı fark çıkmaz (gate ağırlığı işler arasında neredeyse sabit, SD 0,011). V100 kazancının en az yarısı karıştırılmış kontrolde de görülür, yani mimari payı büyüktür (EDA C5: M2'nin süreyle ilişkisi zayıf).
 **Sonuç (27.12):** Seçim skorunda iki ablasyon da anlamsız: A2 (cross vs concat) +%0,08, A3 (gated vs sabit 0,5) +%1,32, CI [−0,019, +0,047]. Beklentiden sapan ikincil ölçüler: cross, concat'ten GPU'da (+%2,48) ve `sjf_regret`'te (+%2,60) iyi; gated, sabit 0,5'ten `sjf_regret`'te iyi (+%1,13). V100 beklentisi tuttu.
+
+**12.8 Uygulama ayrıntıları (27.12, notebook 10 sonuçlarından sonra, hiçbir test penceresi eğitilmeden ve açılmadan önce).** Notebook `11_final_evaluation.ipynb`, kod `src/tevzi/models/windowed.py`.
+- **Son eğitim kümesi:** test penceresi başlamadan önce gönderilmiş **ve bitmiş** bütün işler (gün ≥ 19). Seçim aşamasında iç doğrulama başlamadan bitmediği için purge edilen, ama test başlamadan biten işler de buna girer.
+- **Kapalı sonuç:** eğitim hücreleri yalnız epoch ve süre yazar. Sonuç hücresi, beş pencerenin bütün koşuları (pencere başına 27) tamamlanmadan açılmaz. Hiçbir ayar test sonucuna bakılarak değiştirilmez; koşu yalnız teknik hata varsa yinelenir ve bu günlüğe yazılır.
+- **Kuru deneme:** aynı kod önce doğrulama döneminde (eğitim 19–38, iç doğrulama 38–45, "test" 45–52) 1 epoch ile çalıştırılır (MLP ve GBM tam). Bu sayılar raporlanmaz.
+- **Late:** TabTransformer ve PatchTST'nin tohum 0 tahminleri; α, 7 günlük iç doğrulamada, seçim aşamasının en iyi epoch'undaki modellerle seçilir.
+- **GBM:** 3.4'te dondurulan hedef yapısı ve ayarlar, tohum 0; ağaç sayısı iç doğrulamada. H3'ün GBM tarafı için M2 anlık görüntülü ikinci GBM de eğitilir.
+- **H1–H4'ün testteki hükmü** (§6: testte bir kez raporlanır; Holm ailesine girmez): H1 ve H2 kendi ölçütüyle; H2'nin modeli TabTransformer (doğrulamada en iyi `sjf_regret`), GBM yanına yazılır. H3: `pool_V100_busy`'de 12 saatlik blok bootstrap GA'sı sıfırın üstünde, kazanç ≥ %1 ve `all`'dakinden büyük; `sjf_regret` için saatlik maliyetler yeniden örneklenir. H4: §11.7'deki gibi, 3 tohum ve 6 saatlik blok.
+- Pencere tablosu: pencere başına MAE, ortalama ± SD, birleştirilmiş (pooled) değer, tohum sayısı. Patlama dahil ve hariç ayrı verilir.

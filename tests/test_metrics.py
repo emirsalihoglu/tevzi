@@ -3,8 +3,8 @@ import pandas as pd
 import pytest
 
 from tevzi.evaluation.metrics import (
-    HOUR, SubsetThresholds, block_bootstrap_gain, kendall_within_windows, make_subsets,
-    paired_comparison, runtime_report, sjf_regret, usage_metrics,
+    HOUR, SubsetThresholds, block_bootstrap_gain, holm, kendall_within_windows, make_subsets,
+    paired_comparison, runtime_report, sjf_hourly_costs, sjf_regret, usage_metrics,
 )
 
 
@@ -119,3 +119,17 @@ def test_block_bootstrap_is_wider_when_errors_share_a_block():
     shock = rng.normal(0, 1, 40)[(t // (12 * HOUR)).astype(int)]
     width = lambda d, block: np.subtract(*[block_bootstrap_gain(d, 0 * d, t, block=block)[k] for k in ('ci_high', 'ci_low')])
     assert width(5 + shock, 12 * HOUR) > 3 * width(5 + shock, 60)
+
+
+def test_hourly_costs_add_up_to_the_regret_and_bootstrap_as_a_ratio():
+    submit, rt = _jobs()
+    noise = np.random.default_rng(3).normal(0, 1, len(rt))
+    a, b = (sjf_hourly_costs(rt, np.log(rt) + k * noise, submit) for k in (3, 0.3))
+    regret = sjf_regret(rt, np.log(rt) + 3 * noise, submit)['regret']
+    assert a['cost'].sum() / a['oracle'].sum() == pytest.approx(regret)
+    r = block_bootstrap_gain(a['cost'], b['cost'], a['start'], weight=a['oracle'], block=HOUR)
+    assert r['mean_a'] == pytest.approx(regret) and r['ci_low'] > 0
+
+
+def test_holm():
+    assert holm({'a': 0.01, 'b': 0.04, 'c': 0.03}) == pytest.approx({'a': 0.03, 'c': 0.06, 'b': 0.06})

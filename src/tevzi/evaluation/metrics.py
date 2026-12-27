@@ -261,7 +261,7 @@ def paired_comparison(metric_a, metric_b, lower_is_better: bool = True,
     }
 
 
-def block_bootstrap_gain(err_a, err_b, submit, strata=None, block: float = 12 * HOUR,
+def block_bootstrap_gain(err_a, err_b, submit, strata=None, weight=None, block: float = 12 * HOUR,
                          n_boot: int = 2000, alpha: float = 0.05, seed: int = 0) -> dict:
     """Paired bootstrap over time blocks: does model B have a lower mean error than A?
 
@@ -269,11 +269,14 @@ def block_bootstrap_gain(err_a, err_b, submit, strata=None, block: float = 12 * 
     over seeds). Jobs of one submission block are drawn together because their
     errors are not independent. ``strata`` (e.g. the test window) keeps the
     number of blocks per stratum fixed. ``improvement`` > 0 means B is better.
+    ``weight`` turns means into ratios sum(err) / sum(weight): with hourly costs of
+    ``sjf_hourly_costs`` and the oracle cost as weight this compares ``sjf_regret``.
     ``p_value`` is two-sided. It says nothing about training randomness.
     """
     a, b, t = _as_float(err_a), _as_float(err_b), _as_float(submit)
     if not (a.shape == b.shape == t.shape and a.ndim == 1 and len(a)):
         raise ValueError('need equal-length, non-empty 1-D arrays')
+    w = np.ones(len(a)) if weight is None else _as_float(weight)
     if not (np.isfinite(a).all() and np.isfinite(b).all()):
         raise ValueError('errors must be finite: drop jobs without a label first')
     strata = np.zeros(len(a), dtype=int) if strata is None else np.asarray(strata)
@@ -282,15 +285,38 @@ def block_bootstrap_gain(err_a, err_b, submit, strata=None, block: float = 12 * 
     for g in np.unique(strata):
         m = strata == g
         _, k = np.unique(np.floor((t[m] - t[m].min()) / block), return_inverse=True)
-        diff, size = np.bincount(k, weights=(a - b)[m]), np.bincount(k)
+        diff, size = np.bincount(k, weights=(a - b)[m]), np.bincount(k, weights=w[m])
         draws = rng.multinomial(len(size), np.full(len(size), 1 / len(size)), size=n_boot)
         total += draws @ diff
         count += draws @ size
         n_blocks += len(size)
-    boot, mean = total / count, float((a - b).mean())
+    boot, mean = total / count, float((a - b).sum() / w.sum())
+    mean_a, mean_b = float(a.sum() / w.sum()), float(b.sum() / w.sum())
     lo, hi = np.quantile(boot, [alpha / 2, 1 - alpha / 2])
     tail = min((boot <= 0).sum(), (boot >= 0).sum())
-    return {'n_jobs': len(a), 'n_blocks': n_blocks, 'mean_a': float(a.mean()), 'mean_b': float(b.mean()),
-            'improvement': mean, 'rel_gain': mean / float(a.mean()) if a.mean() != 0 else np.nan,
+    return {'n_jobs': len(a), 'n_blocks': n_blocks, 'mean_a': mean_a, 'mean_b': mean_b,
+            'improvement': mean, 'rel_gain': mean / mean_a if mean_a != 0 else np.nan,
             'ci_low': float(lo), 'ci_high': float(hi),
             'p_value': float(min(1.0, 2 * (tail + 1) / (n_boot + 1)))}
+
+
+def sjf_hourly_costs(run_time_s, score, submit, window: float = HOUR) -> pd.DataFrame:
+    """Per submission window: start time, cost of the predicted order and of the oracle order.
+    ``cost.sum() / oracle.sum()`` equals ``sjf_regret(...)['regret']``."""
+    rt, sc, sub = _as_float(run_time_s), _as_float(score), _as_float(submit)
+    rows = []
+    for w, idx in pd.Series(np.arange(len(rt))).groupby(_windows(sub, window)).indices.items():
+        order = idx[np.argsort(sub[idx], kind='stable')]
+        r = rt[order]
+        rows.append((w * window, _sum_completion_times(r[np.argsort(sc[order], kind='stable')]),
+                     _sum_completion_times(np.sort(r))))
+    return pd.DataFrame(rows, columns=['start', 'cost', 'oracle'])
+
+
+def holm(p_values: dict) -> dict:
+    """Holm-adjusted p-values (family-wise error rate)."""
+    out, worst = {}, 0.0
+    for i, (k, p) in enumerate(sorted(p_values.items(), key=lambda kv: kv[1])):
+        worst = max(worst, min(1.0, (len(p_values) - i) * p))
+        out[k] = worst
+    return out
